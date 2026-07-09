@@ -23,7 +23,10 @@ MAX_PER_DAY = 19
 client = genai.Client()
 
 # Connects automatically using KV_REST_API_URL and KV_REST_API_TOKEN on Vercel
-redis_client = Redis.from_env()
+redis_client = Redis(
+    url=os.environ["KV_REST_API_URL"], 
+    token=os.environ["KV_REST_API_TOKEN"]
+)
 
 # --- Rate Limiter Logic ---
 
