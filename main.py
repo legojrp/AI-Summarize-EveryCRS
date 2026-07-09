@@ -1,5 +1,6 @@
 import os
 import time
+import json
 from flask import Flask, Response, render_template_string
 import feedparser
 import requests
@@ -129,10 +130,12 @@ def summarize_with_gemini(text: str) -> str:
     
 def update_summary_cache(entries: list):
     """
-    Saves and reads summary history to/from Redis to survive serverless reboots.
+    Saves and reads summary history to/from Redis using explicit JSON serialization.
     """
-    # Fetch existing cache from Redis (stored as a list of dicts)
-    cached_items = redis_client.get("rss_summary_cache") or []
+    # Fetch and manually deserialize the cached items string
+    raw_cache = redis_client.get("rss_summary_cache")
+    cached_items = json.loads(raw_cache) if raw_cache else []
+    
     existing_links = {item['link'] for item in cached_items}
     
     new_items_to_process = []
@@ -162,11 +165,11 @@ def update_summary_cache(entries: list):
         # Prepend new item
         cached_items.insert(0, new_cached_item)
         
-    # Trim cache to match your desired structure sizing across functions
+    # Trim cache to keep feed length clean
     cached_items = cached_items[:10] 
     
-    # Commit back to Redis
-    redis_client.set("rss_summary_cache", cached_items)
+    # Manually serialize before sending back to Redis
+    redis_client.set("rss_summary_cache", json.dumps(cached_items))
 
 
 def generate_rss_xml(items: list) -> str:
@@ -200,10 +203,11 @@ def rss_feed_endpoint():
     if source_entries:
         update_summary_cache(source_entries)
         
-    # Read finalized state from Redis to generate XML output safely
-    current_cache = redis_client.get("rss_summary_cache") or []
-    xml_output = generate_rss_xml(current_cache)
+    # Safely fetch and deserialize before template injection
+    raw_cache = redis_client.get("rss_summary_cache")
+    current_cache = json.loads(raw_cache) if raw_cache else []
     
+    xml_output = generate_rss_xml(current_cache)
     return Response(xml_output, mimetype='application/xml')
 
 
