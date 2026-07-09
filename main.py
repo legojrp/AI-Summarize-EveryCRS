@@ -32,7 +32,7 @@ redis_client = Redis(
 
 def is_rate_limited() -> bool:
     """
-    Checks and increments minute and daily trackers in Redis.
+    Checks and increments minute and daily trackers in Redis without using buggy pipelines.
     Returns True if hitting Gemini would exceed safety limits (4/min, 19/day).
     """
     current_time = int(time.time())
@@ -42,18 +42,18 @@ def is_rate_limited() -> bool:
     minute_key = f"gemini:limit:min:{minute_window}"
     day_key = f"gemini:limit:day:{day_window}"
 
-    # Use Redis pipeline to run commands atomically
-    pipe = redis_client.pipeline()
-    pipe.incr(minute_key)
-    pipe.expire(minute_key, 60) # Automatically clean up after a minute
-    pipe.incr(day_key)
-    pipe.expire(day_key, 86400) # Automatically clean up after a day
-    
-    min_count, _, day_count, _ = pipe.execute()
+    # Increment and set expirations safely
+    min_count = redis_client.incr(minute_key)
+    if min_count == 1:
+        redis_client.expire(minute_key, 60)
+
+    day_count = redis_client.incr(day_key)
+    if day_count == 1:
+        redis_client.expire(day_key, 86400)
 
     # If this request pushes us over the safety margins, flag it as limited
     if min_count > MAX_PER_MINUTE or day_count > MAX_PER_DAY:
-        # Rollback the counter so failed/blocked attempts don't penalize the day quota
+        # Rollback the counters so blocked requests don't waste the quotas
         redis_client.decr(minute_key)
         redis_client.decr(day_key)
         return True
@@ -135,7 +135,6 @@ def update_summary_cache(entries: list):
     """
     Saves and reads summary history to/from Redis using explicit JSON serialization.
     """
-    # Fetch and manually deserialize the cached items string
     raw_cache = redis_client.get("rss_summary_cache")
     cached_items = json.loads(raw_cache) if raw_cache else []
     
@@ -165,13 +164,9 @@ def update_summary_cache(entries: list):
             'pubDate': pub_date
         }
         
-        # Prepend new item
         cached_items.insert(0, new_cached_item)
         
-    # Trim cache to keep feed length clean
     cached_items = cached_items[:10] 
-    
-    # Manually serialize before sending back to Redis
     redis_client.set("rss_summary_cache", json.dumps(cached_items))
 
 
@@ -206,7 +201,6 @@ def rss_feed_endpoint():
     if source_entries:
         update_summary_cache(source_entries)
         
-    # Safely fetch and deserialize before template injection
     raw_cache = redis_client.get("rss_summary_cache")
     current_cache = json.loads(raw_cache) if raw_cache else []
     
