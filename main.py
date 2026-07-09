@@ -13,7 +13,7 @@ app = Flask(__name__)
 
 # --- Configuration ---
 SOURCE_RSS_URL = "https://www.everycrsreport.com/rss.xml"
-MAX_ITEMS = 1
+MAX_ITEMS = 10
 
 # Rate Limit Thresholds
 MAX_PER_MINUTE = 4
